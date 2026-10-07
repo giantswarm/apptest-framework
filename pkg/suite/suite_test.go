@@ -128,6 +128,7 @@ func TestValidate(t *testing.T) {
 		isMCTest       bool
 		useHelmRelease bool
 		inBundleApp    string
+		mcContext      string
 		expectErr      bool
 	}{
 		{
@@ -156,6 +157,32 @@ func TestValidate(t *testing.T) {
 			inBundleApp:    "security-bundle",
 			expectErr:      true,
 		},
+		{
+			name:      "an App CR suite is rejected on a vcluster",
+			mcContext: "vcluster",
+			expectErr: true,
+		},
+		{
+			name:        "an App CR bundle suite is rejected on a vcluster",
+			mcContext:   "vcluster",
+			inBundleApp: "security-bundle",
+			expectErr:   true,
+		},
+		{
+			name:           "a HelmRelease suite is valid on a vcluster",
+			mcContext:      "vcluster",
+			useHelmRelease: true,
+		},
+		{
+			name:           "a bundle HelmRelease suite is valid on a vcluster",
+			mcContext:      "vcluster",
+			useHelmRelease: true,
+			inBundleApp:    "security-bundle",
+		},
+		{
+			name:      "an App CR suite is valid on a cloud context",
+			mcContext: "capa",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -165,7 +192,7 @@ func TestValidate(t *testing.T) {
 				useHelmRelease: tc.useHelmRelease,
 				inBundleApp:    tc.inBundleApp,
 			}
-			err := s.validate()
+			err := s.validate(tc.mcContext)
 			if tc.expectErr && err == nil {
 				t.Errorf("validate() = nil, expected an error")
 			}
@@ -250,5 +277,23 @@ func TestIsInClusterHelmRelease(t *testing.T) {
 				t.Errorf("isInClusterHelmRelease() = %t, expected %t", got, tc.expected)
 			}
 		})
+	}
+}
+
+func TestWithoutCloudOnly(t *testing.T) {
+	testCases := []struct {
+		labelFilter string
+		expected    string
+	}{
+		{labelFilter: "", expected: "!cloud-only"},
+		{labelFilter: "  ", expected: "!cloud-only"},
+		{labelFilter: "smoke", expected: "(smoke) && !cloud-only"},
+		{labelFilter: "a || b", expected: "(a || b) && !cloud-only"},
+	}
+
+	for _, tc := range testCases {
+		if got := withoutCloudOnly(tc.labelFilter); got != tc.expected {
+			t.Errorf("withoutCloudOnly(%q) = %q, expected %q", tc.labelFilter, got, tc.expected)
+		}
 	}
 }

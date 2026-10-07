@@ -32,6 +32,7 @@ appCatalog: "giantswarm"
 
 # providers: A list of CAPI providers to run the tests against when triggered from a PR.
 # This defaults to just `capa` if not supplied.
+# Add `vcluster` to opt in to the lightweight vcluster run (see "Testing on vcluster").
 providers:
 - capa
 
@@ -374,6 +375,56 @@ hr := state.GetHelmRelease()
 > Giant Swarm MCs enforce a `flux-multi-tenancy` Kyverno policy on HelmReleases outside the `flux-giantswarm`, `giantswarm` and `monitoring` namespaces:
 > 1. either `spec.serviceAccountName` or `spec.kubeConfig.secretRef.name` must be set — the kubeconfig secret the framework defaults to satisfies this
 > 2. `targetNamespace` and `storageNamespace` must match `metadata.namespace` unless `kubeConfig` is set — with the default kubeconfig secret in place, `WithHelmTargetNamespace()` can name any namespace in the cluster
+
+## Testing on vcluster
+
+Instead of a full workload cluster, a suite can run against a [vcluster](https://www.vcluster.com/) on the `grizzly` management cluster. It comes up in a few minutes but has no cloud resources behind it, so it suits suites that only need a working Kubernetes API.
+
+To opt in, add `vcluster` to `providers` in the suite's `config.yaml`, for example:
+
+```yaml
+providers:
+- vcluster
+- capa
+```
+
+Regular PRs then run on vcluster, and Release PRs run on the cloud providers listed. To run the suite locally against a vcluster, set `E2E_KUBECONFIG_CONTEXT=vcluster`. The test runner reaches the vcluster through a port-forward that clustertest opens, so suites don't need to handle that.
+
+### Flux install mode is required
+
+App CRs are not supported on a vcluster. The suite must use `WithHelmRelease(true)`, either for a standalone app or for a bundle with `InAppBundle()`. A bundle reaches its children in the vcluster through the `{clusterID}-kubeconfig` secret. A suite in App CR mode fails at the start of `BeforeSuite`, before anything is created.
+
+### The `cloud-only` label
+
+The vcluster runs under a ResourceQuota that blocks LoadBalancer and NodePort Services, and it has no IRSA or other AWS access. Specs that need one of these must carry the `cloud-only` [label](https://onsi.github.io/ginkgo/#spec-labels):
+
+```go
+It("provisions a load balancer", Label("cloud-only"), func() {
+	// ...
+})
+```
+
+On the `vcluster` context the framework adds `!cloud-only` to any `--label-filter` you pass, so these specs are skipped there, locally and in CI alike. They still run on cloud providers.
+
+### Default apps
+
+A vcluster has no Release, so on vcluster a default app is not detected as one. It is installed standalone in HelmRelease mode, like any other app, and the [default app](#testing-default-apps) behaviour does not apply. Its suite therefore needs `WithHelmRelease(true)`, and its values file must contain every value the app needs, including those the cluster chart would otherwise provide. The Release-driven path is still covered by the cloud run on Release PRs.
+
+### Cluster values
+
+`WithClusterValues(true)` works on vcluster, but the `{clusterName}-cluster-values` ConfigMap is a minimal one written by clustertest. It provides only these keys:
+
+| Key | Value |
+|-----|-------|
+| `clusterID` | The vcluster's name |
+| `provider` | `vcluster` |
+| `baseDomain` | A placeholder; no DNS is set up for it |
+
+Anything else your chart reads from the cluster values must be set in your own values file.
+
+### Readiness
+
+The cluster counts as ready when clustertest's own readiness checks pass. The framework does not wait for control-plane nodes, worker nodes or default apps on vcluster, because a vcluster has none of them.
 
 ## Testing with AWS API Access
 

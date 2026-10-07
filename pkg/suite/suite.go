@@ -90,10 +90,27 @@ func (s *suite) installMode() installMode {
 	}
 }
 
+// vclusterContext is the kube context that targets a vcluster instead of a workload cluster.
+const vclusterContext = "vcluster"
+
+// cloudOnlyLabel marks specs that need a real cloud workload cluster. They are skipped on a
+// vcluster.
+const cloudOnlyLabel = "cloud-only"
+
+// isVClusterContext reports whether the given kube context targets a vcluster.
+func isVClusterContext(mcContext string) bool {
+	return strings.EqualFold(mcContext, vclusterContext)
+}
+
 // validate reports a suite configuration that cannot work, so that it fails with an
 // explanation before anything is created rather than as a confusing Flux or app-operator error
 // much later.
-func (s *suite) validate() error {
+func (s *suite) validate(mcContext string) error {
+	// A vcluster has no Release, so isDefaultApp is never set there and installMode is already
+	// final at this point.
+	if isVClusterContext(mcContext) && s.installMode() == installModeApp {
+		return fmt.Errorf("the '%s' context requires the Flux install mode: App CRs are not supported on a vcluster, use WithHelmRelease(true)", vclusterContext)
+	}
 	if s.isMCTest && s.inBundleApp != "" {
 		// Bundle charts hardcode `kubeConfig.secretRef.name: <clusterID>-kubeconfig` on their
 		// children, which does not exist when the management cluster is the target. Unsupported
@@ -419,10 +436,10 @@ func (s *suite) Run(t *testing.T, suiteName string) {
 	BeforeSuite(func() {
 		logger.LogWriter = GinkgoWriter
 
-		Expect(s.validate()).To(Succeed())
-
 		mcKubeconfig := os.Getenv("E2E_KUBECONFIG")
 		mcContext := os.Getenv("E2E_KUBECONFIG_CONTEXT")
+
+		Expect(s.validate(mcContext)).To(Succeed())
 
 		// Ensure all require env vars are set
 		Expect(mcKubeconfig).ToNot(BeEmpty(), "`E2E_KUBECONFIG` must be set to the kubeconfig of the test MC")
@@ -438,13 +455,14 @@ func (s *suite) Run(t *testing.T, suiteName string) {
 		state.SetFramework(framework)
 
 		var cluster *application.Cluster
+		var cb clusterbuilder.ClusterBuilder
 		if s.isMCTest {
 			cluster = &application.Cluster{
 				Name:         state.GetFramework().MC().GetClusterName(),
 				Organization: organization.New("giantswarm"),
 			}
 		} else {
-			cb, err := clusterbuilder.GetClusterBuilderForContext(mcContext)
+			cb, err = clusterbuilder.GetClusterBuilderForContext(mcContext)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cb).NotTo(BeNil())
 
@@ -613,6 +631,11 @@ func (s *suite) Run(t *testing.T, suiteName string) {
 							Should(BeTrue(), client.FailureDiagnostics("not all default HelmReleases in '%s' became ready", orgNamespace))
 					}
 				},
+			}
+
+			if rc, ok := cb.(readyChecker); ok {
+				logger.Log("Using the readiness checks of the '%s' cluster builder", cb.KubeContext())
+				clusterReadyFns = rc.ReadyChecks()
 			}
 
 			cluster, err = standup.New(state.GetFramework(), false, clusterReadyFns...).Standup(cluster)
@@ -944,7 +967,26 @@ func (s *suite) Run(t *testing.T, suiteName string) {
 		}
 	})
 
-	RunSpecs(t, suiteName)
+	suiteConfig, reporterConfig := GinkgoConfiguration()
+	if isVClusterContext(os.Getenv("E2E_KUBECONFIG_CONTEXT")) {
+		suiteConfig.LabelFilter = withoutCloudOnly(suiteConfig.LabelFilter)
+	}
+	RunSpecs(t, suiteName, suiteConfig, reporterConfig)
+}
+
+// readyChecker is implemented by cluster builders that bring their own readiness checks, such
+// as the vcluster builder, whose readiness clustertest already checks. It replaces the default
+// checks for control-plane nodes, worker nodes and default apps.
+type readyChecker interface {
+	ReadyChecks() []func(*clusterclient.Client)
+}
+
+// withoutCloudOnly combines the user's label filter with one that skips cloud-only specs.
+func withoutCloudOnly(labelFilter string) string {
+	if strings.TrimSpace(labelFilter) == "" {
+		return "!" + cloudOnlyLabel
+	}
+	return fmt.Sprintf("(%s) && !%s", labelFilter, cloudOnlyLabel)
 }
 
 // managedAppRef identifies the App CR or HelmRelease that something other than the suite owns
