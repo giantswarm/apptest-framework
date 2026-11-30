@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- README: Ephemeral MCs for `isMCTest` suites are built by mctl, not mc-bootstrap.
+
 ## [5.4.6] - 2026-11-24
 
 ### Changed
