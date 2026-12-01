@@ -111,9 +111,9 @@ Testing of Apps within a Management Cluster is possible by setting the `isMCTest
 **NOTE:** This comes with some caveats that you need to be aware of:
 
 - The Ephemeral MCs are created and destroyed as part of the test suite and as such can add up to 1 hour of extra run time on top of the time it takes to run the tests.
-- Creation of the Ephemeral MC relies on [mc-bootstrap](https://github.com/giantswarm/mc-bootstrap) which is, unfortunately, sometimes flakey and can fail to create the MC leading to the Pipeline being marked as a failure.
-- There is a limited number of Ephemeral MCs available to test against as these need to be manually configured ahead of time. At time of writing we currently have 10 CAPA MCs that can be used but no other providers right now.
-- There is a nightly CronJob that runs to attempt to clean up any leftover MCs that might not have been correctly removed at the end of Pipelines.
+- Creation of the Ephemeral MC relies on [mctl](https://github.com/giantswarm/mctl) and can fail to create the MC, leading to the Pipeline being marked as a failure.
+- There is a limited number of Ephemeral MCs available to test against as these need to be manually configured ahead of time. At time of writing we have 10 CAPA MCs (`gawstest1`-`gawstest10`) but no other providers right now.
+- Each run cleans its MC before and after the tests (`mctl clean --ephemeral`), so a leftover from a failed run is removed by the next claim.
 - If your tests _also_ require a Workload Cluster as part of the test suite you will need to create and manage this yourself as part of the test suite. The `AfterClusterReady` hook may be a sensible place to take care of this. In the future this will likely be extracted into helper functions to make it easier.
 
 ## Running Tests Locally
