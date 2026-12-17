@@ -191,11 +191,24 @@ func IsHelmReleaseReady(ctx context.Context, name, namespace string) (bool, erro
 // that polls the given list of HelmReleases and returns true once all of them
 // have a Ready=True condition. Its signature mirrors wait.IsAllAppDeployed so
 // call-sites can use either one interchangeably.
-// Every HelmRelease is checked and logged on each poll, so a stuck release is visible.
+// A HelmRelease is no longer queried once it has been seen Ready, so each poll only
+// checks and logs the ones still pending. The returned function must be reused across
+// polls, which Eventually does, as it holds the pending set.
 func IsAllHelmReleasesReady(ctx context.Context, c cr.Client, helmReleases []types.NamespacedName) func() (bool, error) {
-	areAllReady := helmrelease.AreAllReady(ctx, c, helmReleases)
+	pending := slices.Clone(helmReleases)
 	return func() (bool, error) {
-		return areAllReady() == nil, nil
+		pending = slices.DeleteFunc(pending, func(name types.NamespacedName) bool {
+			ready, err := helmrelease.IsHelmReleaseReady(ctx, c, name.Name, name.Namespace)()
+			if err != nil {
+				logger.Log("HelmRelease '%s/%s' failed to retrieve: %v", name.Namespace, name.Name, err)
+				return false
+			}
+			return ready
+		})
+		if len(pending) > 0 {
+			logger.Log("%d of %d HelmRelease(s) not ready yet", len(pending), len(helmReleases))
+		}
+		return len(pending) == 0, nil
 	}
 }
 

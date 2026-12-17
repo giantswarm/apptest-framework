@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Support running suites on vcluster via the `vcluster` context: the Flux install mode is enforced, specs labelled `cloud-only` are skipped, and cluster builders can provide their own readiness checks.
 
+### Changed
+
+- Stop polling default HelmReleases once they are Ready while waiting for the cluster.
+
 ## [5.3.2] - 2026-10-01
 
 ### Fixed
